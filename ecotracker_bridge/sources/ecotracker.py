@@ -10,11 +10,10 @@ from urllib.request import Request, urlopen
 
 from model import reading_from_ecotracker
 from sources.base import PollingSource
+from sources.http_util import FETCH_HEADERS, read_capped
 
 LOG = logging.getLogger("ecotracker-bridge")
 
-_VERSION = "1.3.2"
-_FETCH_HEADERS = {"Accept": "application/json", "User-Agent": f"ecotracker-bridge/{_VERSION}"}
 _DEFAULT_TIMEOUT_S = 10.0
 _BERLIN = timezone(timedelta(hours=2))
 
@@ -49,9 +48,9 @@ class EcoTrackerSource(PollingSource):
         self._timeout_s = float(cfg.get("timeout") or _DEFAULT_TIMEOUT_S)
 
     def fetch(self):
-        req = Request(self.url, headers=_FETCH_HEADERS, method="GET")
+        req = Request(self.url, headers=FETCH_HEADERS, method="GET")
         with urlopen(req, timeout=self._timeout_s) as resp:
-            body = resp.read()
+            body = read_capped(resp)
         data = json.loads(body)
         if not isinstance(data, dict):
             raise ValueError("Antwort ist kein JSON-Objekt")

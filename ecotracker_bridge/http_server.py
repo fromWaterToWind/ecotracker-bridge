@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -12,10 +13,40 @@ from status import api_status, html_status
 
 LOG = logging.getLogger("ecotracker-bridge")
 
+# shortcut: hard cap, raise if a site routinely needs >8 parallel meter clients
+MAX_HTTP_THREADS = 8
 
-def create_server(hub: Any, port: int) -> ThreadingHTTPServer:
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that refuses excess connections instead of OOM."""
+
+    daemon_threads = True
+
+    def __init__(self, *args: Any, max_threads: int = MAX_HTTP_THREADS, **kwargs: Any) -> None:
+        self._http_slots = threading.BoundedSemaphore(int(max_threads))
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._http_slots.acquire(blocking=False):
+            peer = client_address[0] if client_address else "?"
+            LOG.warning("HTTP ausgelastet – Verbindung von %s verworfen", peer)
+            try:
+                request.close()
+            except OSError:
+                pass
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._http_slots.release()
+
+
+def create_server(hub: Any, port: int) -> BoundedThreadingHTTPServer:
     handler_cls = _make_handler(hub)
-    return ThreadingHTTPServer(("0.0.0.0", port), handler_cls)
+    return BoundedThreadingHTTPServer(("0.0.0.0", port), handler_cls)
 
 
 def _make_handler(hub: Any) -> type[BaseHTTPRequestHandler]:

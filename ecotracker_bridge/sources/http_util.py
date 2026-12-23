@@ -11,6 +11,15 @@ from urllib.request import Request, urlopen
 from util import VERSION, berlin_now
 
 FETCH_HEADERS = {"Accept": "application/json", "User-Agent": f"ecotracker-bridge/{VERSION}"}
+MAX_BODY_BYTES = 65536
+
+
+def read_capped(resp: Any, *, max_bytes: int = MAX_BODY_BYTES) -> bytes:
+    """Read response body; reject oversized payloads before they OOM the add-on."""
+    data = resp.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"Antwort größer als {max_bytes} Bytes")
+    return data
 
 
 def cfg_host(cfg: dict[str, Any]) -> str:
@@ -54,9 +63,9 @@ def fetch_bytes(
         ctx = ssl._create_unverified_context()
     try:
         with urlopen(req, timeout=timeout, context=ctx) as resp:
-            return resp.read()
+            return read_capped(resp)
     except HTTPError as exc:
-        body = exc.read() if exc.fp else b""
+        body = read_capped(exc) if exc.fp else b""
         raise ValueError(f"HTTP {exc.code} für {url}: {body[:200]!r}") from exc
     except (URLError, TimeoutError, OSError) as exc:
         raise ValueError(f"Abruf fehlgeschlagen ({url}): {exc}") from exc
